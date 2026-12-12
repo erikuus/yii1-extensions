@@ -322,10 +322,9 @@ class XDokobitUserIdentity extends CBaseUserIdentity
 									$user->{$countryCodeAttributeName}=$countryCode;
 								}
 								else
-								{
+									// Intentionally reject the duplicate link but continue syncing the account
+									// already linked to this ID. Older links may predate name synchronization.
 									$this->errorCode=self::ERROR_UNAVAILABLE;
-									return false;
-								}
 							}
 
 							// update user information
