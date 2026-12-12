@@ -229,78 +229,67 @@ class XDokobitLoginAction extends CAction
 	 */
 	public function run()
 	{
-		// get dokobit indentity api session token
-		if(isset($_GET['session_token']))
+		// The Gateway may return an error with or without a token.
+		if(array_key_exists('error', $_GET))
+			return $this->_fail('return_error', 'Authentication was cancelled or failed. Please try again.');
+
+		if(!isset($_GET['session_token']) || !is_string($_GET['session_token']) || trim($_GET['session_token'])==='')
+			throw new CHttpException(400,'Invalid request. Please do not repeat this request again.');
+
+		$dokobitIdentity=Yii::app()->getComponent($this->componentName);
+		if(!$dokobitIdentity)
+			throw new CHttpException(500,'Dokobit Identity Component not found.');
+
+		$userData=$dokobitIdentity->getUserData($_GET['session_token']);
+		$httpStatus=method_exists($dokobitIdentity, 'getLastHttpStatus') ? $dokobitIdentity->getLastHttpStatus() : null;
+		if($userData===false || $httpStatus===0)
+			return $this->_fail('transport_error', 'Authentication failed!', $httpStatus);
+		if($httpStatus!==null && $httpStatus!==200)
+			return $this->_fail('http_error', 'Authentication failed!', $httpStatus);
+
+		Yii::import('ext.components.dokobit.identity.XDokobitUserIdentity');
+		$identity=new XDokobitUserIdentity($userData);
+		$identity->authenticate($this->authOptions);
+		switch($identity->errorCode)
 		{
-			// get dokobit identity component
-			$dokobitIdentity=Yii::app()->getComponent($this->componentName);
-
-			// get dokobit user data
-			if($dokobitIdentity)
-				$userData=$dokobitIdentity->getUserData($_GET['session_token']);
-			else
-				throw new CHttpException(500,'Dokobit Identity Component not found.');
-
-			// authenticate user (create and update on demand)
-			Yii::import('ext.components.dokobit.identity.XDokobitUserIdentity');
-			$identity=new XDokobitUserIdentity($userData);
-			$identity->authenticate($this->authOptions);
-			if($identity->errorCode==XDokobitUserIdentity::ERROR_NONE)
-			{
-				// set state
+			case XDokobitUserIdentity::ERROR_NONE:
 				if($this->userStateKey)
 					Yii::app()->user->setState($this->userStateKey, $identity->method);
 
-				// login guest into application
 				if(Yii::app()->user->isGuest)
 					Yii::app()->user->login($identity);
 
-				// redirect or callback on success
 				if($this->successUrl)
 					$this->controller->redirect($this->successUrl);
 				else
 					$this->controller->{$this->successCallback}($userData);
-			}
-			elseif($identity->errorCode==XDokobitUserIdentity::ERROR_UNAUTHORIZED)
+				break;
+			case XDokobitUserIdentity::ERROR_UNAUTHORIZED:
 				throw new CHttpException(403,'You do not have the proper credential to access this page.');
-			else
-			{
-				// log errors
-				switch($identity->errorCode)
-				{
-					case XDokobitUserIdentity::ERROR_INVALID_DATA:
-						$this->log('Invalid user data: '.$userData);
-						$this->flash(Yii::t('XDokobitLoginAction.identity', 'Authentication failed!'));
-						break;
-					case XDokobitUserIdentity::ERROR_INVALID_STATUS:
-						$this->log('Invalid user status: '.$userData);
-						$this->flash(Yii::t('XDokobitLoginAction.identity', 'Authentication failed! User information not received.'));
-						break;
-					case XDokobitUserIdentity::ERROR_EXPIRED_CERTIFICATE:
-						$this->log('Expired certificate: '.$userData);
-						$this->flash(Yii::t('XDokobitLoginAction.identity', 'Login failed! Certificate has expired.'));
-						break;
-					case XDokobitUserIdentity::ERROR_SYNC_DATA:
-						$this->log('Failed data sync: '.$userData.' ErrorMessage: '.$identity->errorMessage);
-						$this->flash(Yii::t('XDokobitLoginAction.identity', 'Login failed! Authentication was successfull, but data synchronization failed.'));
-						break;
-					case XDokobitUserIdentity::ERROR_UNAVAILABLE:
-						$this->flash(Yii::t('XDokobitLoginAction.identity', 'Connecting failed! Personal identification code is already attached to another user account!'));
-						break;
-					default:
-						$this->log('Unknown error code: '.$identity->errorCode);
-						$this->flash(Yii::t('XDokobitLoginAction.identity', 'Login failed!'));
-				}
-
-				// redirect or callback on failure
-				if($this->failureUrl)
-					$this->controller->redirect($this->failureUrl);
-				else
-					$this->controller->{$this->failureCallback}();
-			}
+			case XDokobitUserIdentity::ERROR_INVALID_DATA:
+				return $this->_fail('invalid_json', 'Authentication failed!', $httpStatus);
+			case XDokobitUserIdentity::ERROR_INVALID_STATUS:
+				return $this->_fail($identity->statusDiagnostic, 'Authentication failed! User information not received.', $httpStatus);
+			case XDokobitUserIdentity::ERROR_EXPIRED_CERTIFICATE:
+				return $this->_fail('expired_certificate', 'Login failed! Certificate has expired.', $httpStatus);
+			case XDokobitUserIdentity::ERROR_SYNC_DATA:
+				return $this->_fail('sync_failed', 'Login failed! Authentication was successfull, but data synchronization failed.', $httpStatus);
+			case XDokobitUserIdentity::ERROR_UNAVAILABLE:
+				return $this->_fail('already_linked', 'Connecting failed! Personal identification code is already attached to another user account!', $httpStatus);
+			default:
+				return $this->_fail('unknown_error', 'Login failed!', $httpStatus);
 		}
+	}
+
+	private function _fail($reason, $message, $httpStatus=null)
+	{
+		$this->logFailure('Dokobit '.$reason.($httpStatus ? ' http='.(int)$httpStatus : ''));
+		$this->flash(Yii::t('XDokobitLoginAction.identity', $message));
+
+		if($this->failureUrl)
+			$this->controller->redirect($this->failureUrl);
 		else
-			throw new CHttpException(400,'Invalid request. Please do not repeat this request again.');
+			$this->controller->{$this->failureCallback}();
 	}
 
 	/**
@@ -317,6 +306,11 @@ class XDokobitLoginAction extends CAction
 	 * Log message
 	 * @param string $message
 	 */
+	protected function logFailure($message)
+	{
+		$this->log($message);
+	}
+
 	protected function log($message)
 	{
 		if($this->log===true)

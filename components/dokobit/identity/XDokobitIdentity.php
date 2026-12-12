@@ -39,6 +39,14 @@ class XDokobitIdentity extends CApplicationComponent
 	 */
 	public $baseUrl;
 
+	/** @var integer HTTP status of the last request, or null before the first request. */
+	protected $lastHttpStatus;
+
+	public function getLastHttpStatus()
+	{
+		return $this->lastHttpStatus;
+	}
+
 	/**
 	 * Initializes the component.
 	 * This method checks if required values are set
@@ -153,6 +161,9 @@ class XDokobitIdentity extends CApplicationComponent
 			'Content-Length: '.strlen($fields),
 		);
 		curl_setopt($ch, CURLOPT_HTTPHEADER, $requestHeaders);
-		return curl_exec($ch);
+		$response=curl_exec($ch);
+		$this->lastHttpStatus=(int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+		curl_close($ch);
+		return $response;
 	}
 }

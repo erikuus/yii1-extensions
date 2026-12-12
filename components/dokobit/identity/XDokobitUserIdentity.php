@@ -111,6 +111,9 @@ class XDokobitUserIdentity extends CBaseUserIdentity
 	 */
 	protected $method;
 
+	/** @var string Safe diagnostic for ERROR_INVALID_STATUS, without any identity values. */
+	public $statusDiagnostic;
+
 	/**
 	 * Constructor
 	 * @param string json $userData the data of authenticated user returned by
@@ -206,7 +209,7 @@ class XDokobitUserIdentity extends CBaseUserIdentity
 		$userData=CJSON::decode($this->userData);
 
 		// validate json
-		if(json_last_error()==JSON_ERROR_NONE)
+		if(json_last_error()===JSON_ERROR_NONE && is_array($userData))
 		{
 			// set user data variables for convenience
 			$status=$this->getValue($userData,'status');
@@ -215,9 +218,14 @@ class XDokobitUserIdentity extends CBaseUserIdentity
 			$name=$this->getValue($userData,'name');
 			$surename=$this->getValue($userData,'surname');
 
-			// validate that dokobit user data status is ok
-			// and both code and country code have some value
-			if($status=='ok' && $code && $countryCode)
+			// A non-success response can contain a numeric error code in the same field.
+			$missing=array();
+			if(!is_string($code) || !trim($code))
+				$missing[]='code';
+			if(!is_string($countryCode) || !trim($countryCode))
+				$missing[]='country_code';
+
+			if($status==='ok' && !$missing)
 			{
 				// validate that certificate is not expired
 				if($this->validateCerificate($userData))
@@ -314,7 +322,10 @@ class XDokobitUserIdentity extends CBaseUserIdentity
 									$user->{$countryCodeAttributeName}=$countryCode;
 								}
 								else
+								{
 									$this->errorCode=self::ERROR_UNAVAILABLE;
+									return false;
+								}
 							}
 
 							// update user information
@@ -368,7 +379,13 @@ class XDokobitUserIdentity extends CBaseUserIdentity
 					$this->errorCode=self::ERROR_EXPIRED_CERTIFICATE;
 			}
 			else
+			{
 				$this->errorCode=self::ERROR_INVALID_STATUS;
+				if($status==='ok')
+					$this->statusDiagnostic='status=ok missing='.implode(',', $missing);
+				else
+					$this->statusDiagnostic='status='.(in_array($status, array('waiting','error'), true) ? $status : 'unknown');
+			}
 		}
 		else
 			$this->errorCode=self::ERROR_INVALID_DATA;
